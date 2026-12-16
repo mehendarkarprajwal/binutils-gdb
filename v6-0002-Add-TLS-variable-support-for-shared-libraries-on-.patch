@@ -1,0 +1,591 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Aditya Vidyadhar Kamath <aditya.kamath1@ibm.com>
+Date: Fri, 4 Sep 2026 06:50:28 -0500
+Subject: [PATCH v6 2/3] Add TLS variable support for shared libraries on AIX
+
+On 64-bit AIX, GDB previously could not read thread-local variables
+defined in shared libraries.  This patch implements the full lookup
+chain for all four XCOFF TLS models.
+
+In fetch_tls_load_module_address, we first determine the module-id for
+the shared library:
+
+1. Check the library's own .loader section for an R_TLSML relocation
+   and read the module-id from its TOC slot.
+
+2. Otherwise, scan all loaded objfiles' .loader sections for an R_TLSM
+   relocation referencing a symbol exported by the library (verified via
+   the library's own .loader export table, L_EXPORT), and read its
+   module-id from that TOC slot.
+
+If module-id > 0 (dynamically loaded via dlopen), we cache and return
+-(int64_t) mod_id (< 0).  In get_thread_local_address, negative lm_addr
+walks thread_vector[mod_id] + offset.
+
+If module-id == 0 (initial-exec merged segment, which can contain many
+shared libraries), we pre-compute the module's offset (B - A) within
+the merged initial-exec TLS segment:
+
+- Scan the library's own .loader section first (for non-imported
+  R_TLS, R_TLS_LD, or R_TLS_IE relocations), then other loaded
+  objfiles' .loader sections (for relocations targeting a symbol
+  exported by the library, using the library's own static l_value).
+- Compute module_offset = runtime_offset - static_offset = (C - A) -
+  (C - B) = B - A.
+- Cache and return module_offset (>= 0).  In get_thread_local_address,
+  non-negative lm_addr computes tp + lm_addr + offset.
+---
+ gdb/rs6000-aix-tdep.c | 428 ++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 412 insertions(+), 16 deletions(-)
+
+diff --git a/gdb/rs6000-aix-tdep.c b/gdb/rs6000-aix-tdep.c
+index f1e72c0c4b2..9a4c2d1e8a1 100644
+--- a/gdb/rs6000-aix-tdep.c
++++ b/gdb/rs6000-aix-tdep.c
+@@ -40,6 +40,10 @@
+ #include "trad-frame.h"
+ #include "frame-unwind.h"
+ #include "inferior.h"
++#include "coff/internal.h"
++#include "libcoff.h"
++#include "coff/xcoff.h"
++#include "libxcoff.h"
+ 
+ /* If the kernel has to deliver a signal, it pushes a sigcontext
+    structure on the stack and then calls the signal handler, passing
+@@ -69,6 +73,45 @@
+ /* Minimum possible text address in AIX.  */
+ #define AIX_TEXT_SEGMENT_BASE 0x10000000
+ 
++/* XCOFF TLS relocation types used in the .loader section (low byte of
++   internal_ldrel.l_rtype).
++
++   R_TLS_LE (0x23): local-exec.  The linker resolves the offset at link
++     time so nothing needs to happen at runtime; no TOC slot is created.
++
++   R_TLS_IE (0x21): initial-exec.  The loader writes the signed TP-relative
++     offset directly into the TOC slot.
++
++   R_TLS (0x20): global-dynamic.  Eight bytes before it in the TOC is an
++     R_TLSM slot containing the module-id.
++     - If module-id is 0, the module is in the merged initial-exec TLS
++       segment and the loader adjusts the R_TLS slot to the runtime
++       TP-relative offset.
++     - If module-id is non-zero, the module was opened dynamically and
++       its per-thread block base lives in thread_vector[module-id].
++
++   R_TLS_LD (0x22): local-dynamic.  Paired with a per-module R_TLSML slot.
++     - If module-id is 0, the loader adjusts the R_TLS_LD slot to the
++       runtime TP-relative offset within the initial-exec segment.
++     - If module-id is non-zero, the slot holds the intra-module offset.
++
++   R_TLSM (0x24): paired with R_TLS; holds the module-id for that variable.
++     Zero means the module is in the initial-exec segment.
++
++   R_TLSML (0x25): paired with R_TLS_LD; holds the module-id for the whole
++     module.  Zero has the same initial-exec meaning as R_TLSM.  */
++
++#define XCOFF_R_TLS    0x20
++#define XCOFF_R_TLS_IE 0x21
++#define XCOFF_R_TLS_LD 0x22
++#define XCOFF_R_TLS_LE 0x23
++#define XCOFF_R_TLSM   0x24
++#define XCOFF_R_TLSML  0x25
++
++static constexpr int XCOFF_LDR_INVALID_RTYPE = -1;
++static constexpr bfd_size_type XCOFF_MAX_LOADER_SYMS_IDX = 3;
++
+ struct rs6000_aix_reg_vrreg_offset
+ {
+   int vr0_offset;
+@@ -84,6 +127,20 @@ static struct rs6000_aix_reg_vrreg_offset rs6000_aix_vrreg_offset =
+   560 /* vrsave_offset */
+ };
+ 
++/* Cached TLS load module address for an objfile.
++   For shared libraries with module-id > 0 (dynamic), we store -(int64_t)mod_id.
++   For shared libraries in the initial-exec segment (module-id == 0), we store
++   the module's offset within the merged initial-exec TLS segment (>= 0).  */
++
++struct aix_tls_objfile_data
++{
++  bool resolved = false;
++  CORE_ADDR lm_addr = 0;
++};
++
++static const registry<objfile>::key<aix_tls_objfile_data>
++  aix_tls_objfile_data_key;
++
+ static int
+ rs6000_aix_get_vrreg_offset (ppc_gdbarch_tdep *tdep,
+   const struct rs6000_aix_reg_vrreg_offset *offsets,
+@@ -1364,26 +1421,341 @@ rs6000_aix_core_xfer_shared_libraries_aix (struct gdbarch *gdbarch,
+ 				    offset, len, 0);
+ }
+ 
+-/* Implement the fetch_tls_load_module_address gdbarch method for AIX.  */
++/* Read an 8-byte TOC slot from the inferior at RUNTIME_ADDR.
++   Returns the value as a uint64_t, or throws on a memory error.  */
++
++static uint64_t
++rs6000_aix_read_tls_slot (CORE_ADDR runtime_addr, const char *objfile_name_str)
++{
++  gdb_byte buf[8];
++  if (target_read_memory (runtime_addr, buf, sizeof buf) != 0)
++    throw_error (TLS_GENERIC_ERROR,
++		 _("Cannot resolve TLS for \"%s\": "
++		   "failed to read TLS TOC slot at %s from inferior"),
++		 objfile_name_str,
++		 core_addr_to_string (runtime_addr));
++  return (uint64_t) extract_unsigned_integer (buf, sizeof buf, BFD_ENDIAN_BIG);
++}
++
++/* Return the base address of MOD_ID's per-thread TLS block.
++   On 64-bit AIX, r13 (tp) points to a word that contains the thread-vector
++   pointer.  The thread vector is an array of pointers indexed by
++   module-id, so thread_vec[mod_id] gives the block base address.
++   Throws if the storage has not been allocated yet.  */
++
++static CORE_ADDR
++rs6000_aix_thread_vec_lookup (ULONGEST tp, uint64_t mod_id,
++			      const char *objfile_name_str)
++{
++  gdb_byte buf[8];
++  if (target_read_memory ((CORE_ADDR) tp, buf, sizeof buf) != 0)
++    throw_error (TLS_GENERIC_ERROR,
++		 _("Cannot resolve TLS for \"%s\": "
++		   "failed to read thread vector pointer at tp=%s"),
++		 objfile_name_str,
++		 core_addr_to_string ((CORE_ADDR) tp));
++
++  CORE_ADDR thread_vec_ptr
++    = (CORE_ADDR) extract_unsigned_integer (buf, sizeof buf, BFD_ENDIAN_BIG);
++
++  if (thread_vec_ptr == 0)
++    throw_error (TLS_NOT_ALLOCATED_YET_ERROR,
++		 _("TLS storage not yet allocated for \"%s\""),
++		 objfile_name_str);
++
++  CORE_ADDR entry_addr = thread_vec_ptr + mod_id * sizeof (uint64_t);
++  if (target_read_memory (entry_addr, buf, sizeof buf) != 0)
++    throw_error (TLS_GENERIC_ERROR,
++		 _("Cannot resolve TLS for \"%s\": "
++		   "failed to read thread_vector[%s] at %s"),
++		 objfile_name_str,
++		 pulongest (mod_id),
++		 core_addr_to_string (entry_addr));
++
++  CORE_ADDR tls_base
++    = (CORE_ADDR) extract_unsigned_integer (buf, sizeof buf, BFD_ENDIAN_BIG);
++
++  if (tls_base == 0)
++    throw_error (TLS_NOT_ALLOCATED_YET_ERROR,
++		 _("TLS storage not yet allocated for \"%s\""
++		   " (thread_vector[%s] == 0)"),
++		 objfile_name_str, pulongest (mod_id));
++
++  return tls_base;
++}
++
++/* Helper to parse and iterate an XCOFF .loader section safely.  */
++
++struct xcoff_loader_section
++{
++  bfd *abfd = nullptr;
++  gdb::byte_vector buf;
++  struct internal_ldhdr ldhdr {};
++  bfd_vma sym_start = 0;
++  bfd_size_type symsz = 0;
++  bfd_vma reloc_start = 0;
++  bfd_size_type relsz = 0;
++  const char *strtab = nullptr;
++  bfd_size_type strtab_len = 0;
++
++  bool load (bfd *b)
++  {
++    if (b == nullptr)
++      return false;
++
++    asection *loader_sec = bfd_get_section_by_name (b, ".loader");
++    if (loader_sec == nullptr)
++      return false;
++
++    bfd_size_type loader_size = bfd_section_size (loader_sec);
++    if (loader_size < bfd_xcoff_ldhdrsz (b))
++      return false;
++
++    buf.resize (loader_size);
++    if (!bfd_get_section_contents (b, loader_sec, buf.data (), 0, loader_size))
++      return false;
++
++    abfd = b;
++    bfd_xcoff_swap_ldhdr_in (abfd, buf.data (), &ldhdr);
++    sym_start = bfd_xcoff_loader_symbol_offset (abfd, &ldhdr);
++    symsz = bfd_xcoff_ldsymsz (abfd);
++    reloc_start = bfd_xcoff_loader_reloc_offset (abfd, &ldhdr);
++    relsz = bfd_xcoff_ldrelsz (abfd);
++
++    if (ldhdr.l_stoff < loader_size
++	&& ldhdr.l_stlen <= loader_size - ldhdr.l_stoff)
++      {
++	strtab = (const char *) buf.data () + ldhdr.l_stoff;
++	strtab_len = ldhdr.l_stlen;
++      }
++
++    return true;
++  }
++
++  const char *symbol_name (const struct internal_ldsym &ldsym,
++			   char (&nambuf)[SYMNMLEN + 1]) const
++  {
++    if (ldsym._l._l_l._l_zeroes != 0)
++      {
++	memcpy (nambuf, ldsym._l._l_name, SYMNMLEN);
++	nambuf[SYMNMLEN] = '\0';
++	return nambuf;
++      }
++
++    bfd_size_type off = ldsym._l._l_l._l_offset;
++    if (strtab == nullptr || off >= strtab_len)
++      return nullptr;
++
++    bfd_size_type avail = strtab_len - off;
++    const char *s = strtab + off;
++    if (strnlen (s, avail) == avail)
++      return nullptr;
++
++    return s;
++  }
++
++  bool symbol_at_reloc (const struct internal_ldrel &ldrel,
++			struct internal_ldsym &out,
++			const char *&out_name,
++			char (&nambuf)[SYMNMLEN + 1]) const
++  {
++    /* l_symndx 0-2 are reserved for .text/.data/.bss; real symbols
++       start at index 3.  */
++    if (ldrel.l_symndx < XCOFF_MAX_LOADER_SYMS_IDX
++	|| (bfd_vma) (ldrel.l_symndx - XCOFF_MAX_LOADER_SYMS_IDX)
++	     >= ldhdr.l_nsyms)
++      return false;
++
++    bfd_vma ldsym_off
++      = sym_start
++	+ (bfd_vma) (ldrel.l_symndx - XCOFF_MAX_LOADER_SYMS_IDX) * symsz;
++    if (ldsym_off > buf.size () || symsz > buf.size () - ldsym_off)
++      return false;
++
++    bfd_xcoff_swap_ldsym_in (abfd, buf.data () + ldsym_off, &out);
++    out_name = symbol_name (out, nambuf);
++    return out_name != nullptr;
++  }
++
++  /* Look up an exported (L_EXPORT) symbol by NAME in this .loader section.  */
++  bool find_exported_symbol (const char *name,
++			     struct internal_ldsym *out = nullptr) const
++  {
++    for (bfd_size_type i = 0; i < ldhdr.l_nsyms; i++)
++      {
++	bfd_vma ldsym_off = sym_start + i * symsz;
++	if (ldsym_off > buf.size () || symsz > buf.size () - ldsym_off)
++	  break;
++
++	struct internal_ldsym ldsym;
++	bfd_xcoff_swap_ldsym_in (abfd, buf.data () + ldsym_off, &ldsym);
++	if ((ldsym.l_smtype & L_EXPORT) == 0)
++	  continue;
++
++	char nambuf[SYMNMLEN + 1];
++	const char *sym_name = symbol_name (ldsym, nambuf);
++	if (sym_name != nullptr && strcmp (sym_name, name) == 0)
++	  {
++	    if (out != nullptr)
++	      *out = ldsym;
++	    return true;
++	  }
++      }
++    return false;
++  }
++
++  template<typename Fn>
++  bool for_each_reloc (Fn &&fn) const
++  {
++    if (reloc_start > buf.size ())
++      return false;
++
++    const gdb_byte *rp = buf.data () + reloc_start;
++    const gdb_byte *end = buf.data () + buf.size ();
++    for (bfd_size_type i = 0;
++	 i < ldhdr.l_nreloc && (size_t) (end - rp) >= relsz;
++	 i++, rp += relsz)
++      {
++	struct internal_ldrel ldrel;
++	bfd_xcoff_swap_ldrel_in (abfd, rp, &ldrel);
++	if (fn (ldrel))
++	  return true;
++      }
++    return false;
++  }
++};
++
++/* Figure out the AIX TLS module-id for OBJ.
++   Returns the module-id (0 for initial-exec modules, >0 for dynamic modules)
++   on success, throws on failure.  */
++
++static uint64_t
++rs6000_aix_find_module_id (struct objfile *obj,
++			   const xcoff_loader_section &obj_loader,
++			   bool has_obj_loader)
++{
++  const char *oname = objfile_name (obj);
++
++  /* Try the R_TLSML slot inside the library itself first.  */
++  if (has_obj_loader)
++    {
++      CORE_ADDR data_slide = obj->data_section_offset ();
++      uint64_t found_mod_id = 0;
++      bool found = obj_loader.for_each_reloc (
++	[&] (const struct internal_ldrel &ldrel)
++	  {
++	    if ((ldrel.l_rtype & 0xff) != XCOFF_R_TLSML)
++	      return false;
++
++	    CORE_ADDR slot_addr = ldrel.l_vaddr + data_slide;
++	    found_mod_id = rs6000_aix_read_tls_slot (slot_addr, oname);
++	    return true;
++	  });
++      if (found)
++	return found_mod_id;
++    }
++
++  /* No R_TLSML found.  Walk all loaded modules looking for an R_TLSM
++     that references a symbol exported by OBJ.  */
++  for (struct objfile &candidate : current_program_space->objfiles ())
++    {
++      xcoff_loader_section cand_loader;
++      if (!cand_loader.load (candidate.obfd.get ()))
++	continue;
++
++      CORE_ADDR data_slide = candidate.data_section_offset ();
++      uint64_t found_mod_id = 0;
++      bool found = cand_loader.for_each_reloc (
++	[&] (const struct internal_ldrel &ldrel)
++	  {
++	    if ((ldrel.l_rtype & 0xff) != XCOFF_R_TLSM)
++	      return false;
++
++	    struct internal_ldsym ldsym;
++	    const char *sym_name = nullptr;
++	    char nambuf[SYMNMLEN + 1];
++	    if (!cand_loader.symbol_at_reloc (ldrel, ldsym, sym_name, nambuf))
++	      return false;
++
++	    if (!has_obj_loader || !obj_loader.find_exported_symbol (sym_name))
++	      return false;
++
++	    CORE_ADDR slot_addr = ldrel.l_vaddr + data_slide;
++	    found_mod_id = rs6000_aix_read_tls_slot (slot_addr, oname);
++	    return true;
++	  });
++      if (found)
++	return found_mod_id;
++    }
++
++  throw_error (TLS_GENERIC_ERROR,
++	       _("Cannot resolve TLS for \"%s\": "
++		 "no R_TLSML or R_TLSM relocation found for this module"),
++	       oname);
++}
++
++/* For initial-exec libraries (module-id 0), determine the offset of OBJ's
++   TLS block within the merged initial-exec segment:
++     module_offset = runtime_offset - static_offset = (C - A) - (C - B) = B - A
++   Throws TLS_GENERIC_ERROR if no matching relocation is found or if the
++   computed offset is negative.  */
++
++static int64_t
++rs6000_aix_find_initial_exec_module_offset (
++  struct objfile *obj, const xcoff_loader_section &obj_loader,
++  bool has_obj_loader)
++{
++  const char *oname = objfile_name (obj);
++  int64_t module_offset = 0;
++  bool found = false;
++
++  auto is_tls_offset_reloc = [] (int rtype)
++    {
++      return rtype == XCOFF_R_TLS || rtype == XCOFF_R_TLS_LD
++	     || rtype == XCOFF_R_TLS_IE;
++    };
++
++  /* First check OBJ's own .loader section for a non-imported TLS symbol.  */
++  if (has_obj_loader)
++    {
++      CORE_ADDR data_slide = obj->data_section_offset ();
++      found = obj_loader.for_each_reloc (
++	[&] (const struct internal_ldrel &ldrel)
++	  {
++	    if (!is_tls_offset_reloc (ldrel.l_rtype & 0xff))
++	      return false;
++
++	    struct internal_ldsym ldsym;
++	    const char *sym_name = nullptr;
++	    char nambuf[SYMNMLEN + 1];
++	    if (!obj_loader.symbol_at_reloc (ldrel, ldsym, sym_name, nambuf))
++	      return false;
++
++	    if ((ldsym.l_smtype & L_IMPORT) != 0)
++	      return false;
++
++	    CORE_ADDR slot_addr = ldrel.l_vaddr + data_slide;
++	    uint64_t slot_val = rs6000_aix_read_tls_slot (slot_addr, oname);
++	    module_offset = (int64_t) slot_val - (int64_t) ldsym.l_value;
++	    return true;
++	  });
++    }
++
++  /* Otherwise, scan all other loaded objfiles for a relocation targeting
++     a symbol exported by OBJ, using OBJ's own static l_value.  */
++  if (!found && has_obj_loader)
++    {
++      for (struct objfile &candidate : current_program_space->objfiles ())
++	{
++	  if (&candidate == obj)
++	    continue;
++
++	  xcoff_loader_section cand_loader;
++	  if (!cand_loader.load (candidate.obfd.get ()))
++	    continue;
++
++	  CORE_ADDR data_slide = candidate.data_section_offset ();
++	  found = cand_loader.for_each_reloc (
++	    [&] (const struct internal_ldrel &ldrel)
++	      {
++		if (!is_tls_offset_reloc (ldrel.l_rtype & 0xff))
++		  return false;
++
++		struct internal_ldsym cand_ldsym;
++		const char *sym_name = nullptr;
++		char nambuf[SYMNMLEN + 1];
++		if (!cand_loader.symbol_at_reloc (ldrel, cand_ldsym, sym_name,
++						  nambuf))
++		  return false;
++
++		struct internal_ldsym obj_ldsym;
++		if (!obj_loader.find_exported_symbol (sym_name, &obj_ldsym))
++		  return false;
++
++		CORE_ADDR slot_addr = ldrel.l_vaddr + data_slide;
++		uint64_t slot_val = rs6000_aix_read_tls_slot (slot_addr, oname);
++		module_offset
++		  = (int64_t) slot_val - (int64_t) obj_ldsym.l_value;
++		return true;
++	      });
++	  if (found)
++	    break;
++	}
++    }
++
++  if (!found)
++    throw_error (TLS_GENERIC_ERROR,
++		 _("Cannot resolve TLS for \"%s\": no R_TLS, R_TLS_LD, or "
++		   "R_TLS_IE relocation found to compute initial-exec offset"),
++		 oname);
++
++  if (module_offset < 0)
++    throw_error (TLS_GENERIC_ERROR,
++		 _("Cannot resolve TLS for \"%s\": computed negative "
++		   "initial-exec module offset (%s)"),
++		 oname, plongest (module_offset));
++
++  return module_offset;
++}
++
++/* gdbarch hook: return the "load module address" for TLS lookups.
++   For the main executable we return 0 (offset within the initial-exec block).
++   For shared libraries in the initial-exec segment (module-id == 0), we return
++   the module's offset within the merged initial-exec segment (>= 0).
++   For dynamically loaded libraries (module-id > 0), we return -module-id (< 0).  */
+ 
+ static CORE_ADDR
+ rs6000_aix_fetch_tls_load_module_address (struct objfile *objfile)
+ {
+-  if (objfile->flags & OBJF_SHARED)
++  /* Main executable uses local-exec; module offset is 0.  */
++  if (!(objfile->flags & OBJF_SHARED))
++    return 0;
++
++  if (objfile->obfd.get () == nullptr)
+     throw_error (TLS_GENERIC_ERROR,
+-		 _("TLS lookup via thread pointer is not supported for "
+-		   "shared library \"%s\"; full DTV-based lookup is not "
+-		   "yet implemented for AIX"),
++		 _("Cannot resolve TLS for \"%s\": no BFD"),
+ 		 objfile_name (objfile));
+ 
+-  return 0;
++  /* Use the cached address if we have resolved this library before.  */
++  aix_tls_objfile_data &cache
++    = aix_tls_objfile_data_key.try_emplace (objfile);
++  if (cache.resolved)
++    return cache.lm_addr;
++
++  xcoff_loader_section obj_loader;
++  bool has_obj_loader = obj_loader.load (objfile->obfd.get ());
++
++  uint64_t mod_id
++    = rs6000_aix_find_module_id (objfile, obj_loader, has_obj_loader);
++
++  if (mod_id > 0)
++    cache.lm_addr = (CORE_ADDR) (- (int64_t) mod_id);
++  else
++    {
++      int64_t module_offset = rs6000_aix_find_initial_exec_module_offset (
++	objfile, obj_loader, has_obj_loader);
++      cache.lm_addr = (CORE_ADDR) module_offset;
++    }
++
++  cache.resolved = true;
++  return cache.lm_addr;
+ }
+ 
+-/* Implement the get_thread_local_address gdbarch method for AIX.  */
++/* gdbarch hook: compute the address of a TLS variable for a given thread.
++   On 64-bit AIX the thread pointer lives in r13.
++
++   lm_addr is whatever fetch_tls_load_module_address returned:
++     >= 0 - initial-exec segment offset (0 for main executable, >= 0 for
++	    initial-exec shared libraries).  address = tp + lm_addr + offset.
++     < 0  - negative module-id for dynamic libraries (-mod_id).  Walk the
++	    thread vector to get the module's TLS block base, then add offset:
++	    address = thread_vector[mod_id] + offset.  */
+ 
+ static CORE_ADDR
+ rs6000_aix_get_thread_local_address (struct gdbarch *gdbarch, ptid_t ptid,
+@@ -1402,12 +1774,18 @@ rs6000_aix_get_thread_local_address (struct gdbarch *gdbarch, ptid_t ptid,
+     throw_error (TLS_GENERIC_ERROR,
+ 		 _("Unable to fetch thread pointer for TLS lookup"));
+ 
+-  /* local-exec: XCOFF symbol value is a signed TP-relative offset.  */
+-  if (lm_addr == 0)
+-    return tp + (CORE_ADDR) (int64_t) offset;
++  int64_t signed_lm_addr = (int64_t) lm_addr;
+ 
+-  throw_error (TLS_GENERIC_ERROR,
+-	       _("TLS in shared libraries not yet supported on AIX"));
++  /* Non-negative lm_addr indicates an offset within the initial-exec TLS segment
++     (0 for the main executable, >= 0 for initial-exec shared libraries).  */
++  if (signed_lm_addr >= 0)
++    return tp + (CORE_ADDR) (signed_lm_addr + (int64_t) offset);
++
++  /* Negative lm_addr indicates a dynamic module-id (-mod_id).  */
++  uint64_t mod_id = (uint64_t) (-signed_lm_addr);
++  CORE_ADDR tls_base = rs6000_aix_thread_vec_lookup (tp, mod_id,
++						     "<shared library>");
++  return tls_base + offset;
+ }
+ 
+ static void
+-- 
+2.43.0
+
