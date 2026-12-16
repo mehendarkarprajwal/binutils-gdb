@@ -1,0 +1,159 @@
+# Copyright (C) 2026 Free Software Foundation, Inc.
+#
+# This file is part of GDB.
+#
+# This program is free software; you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation; either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+# Test GDB TLS variable access on 64-bit AIX (XCOFF) covering all four
+# TLS models:
+#
+#   1. local-exec [le_var1, le_var2 variables defined in the main executable]
+#      GDB reads the XCOFF symbol value directly as a TP-relative offset.
+#
+#   2. initial-exec [gd_var1, gd_var2 accessed from the main executable]
+#      If the compiler chose R_TLS_IE for cross-module accesses
+#      GDB reads the TOC slot and adds it to TP.
+#
+#   3. global-dynamic [gd_var1, gd_var2 via R_TLS + R_TLSM]
+#      GDB reads the module-id from the R_TLSM slot, looks up
+#      thread_vector[mod_id] to find the TLS block base, and adds the per-variable
+#      offset from the R_TLS slot.
+#
+#   4. local-dynamic [ld_only_var which is only accessed from inside the .so]
+#      GDB determines the module's offset in the initial-exec segment or looks up
+#      thread_vector[mod_id], and adds the within-module symbol offset.
+
+require {istarget "powerpc*-*-aix*"}
+
+# This test requires 64-bit AIX binaries.  Check that the compiler
+# accepts -maix64 before doing anything else.
+set test_src [standard_output_file "aix64-probe.c"]
+set test_bin [standard_output_file "aix64-probe"]
+set f [open $test_src w]
+puts $f "int main(void){return 0;}"
+close $f
+if { [gdb_compile $test_src $test_bin executable \
+		  {additional_flags=-maix64}] != "" } {
+    unsupported "compiler does not support -maix64"
+    return
+}
+
+standard_testfile powerpc-aix-tls-main.c
+set srcfile_lib powerpc-aix-tls-lib.c
+set binfile_lib [standard_output_file powerpc-aix-tls-lib.so]
+
+# Build shared library.
+# On AIX with GCC the standard gdb_compile_shlib helper appends
+# "-Wl,-soname,<name>" which the AIX linker treats as an input file name,
+# causing a COFF mismatch error.  Do the two-step compile+link manually:
+# first compile the .c to a -fPIC object, then link it into a .so.
+# -maix64 forces 64-bit mode throughout.
+set lib_obj [standard_output_file powerpc-aix-tls-lib.c.o]
+if { [gdb_compile "${srcdir}/${subdir}/${srcfile_lib}" \
+		  "${lib_obj}" \
+		  object \
+		  {debug additional_flags=-fPIC \
+		         additional_flags=-maix64}] != "" } {
+    unsupported "failed to compile shared library object"
+    return
+}
+if { [gdb_compile "${lib_obj}" \
+		  "${binfile_lib}" \
+		  executable \
+		  {debug additional_flags=-maix64 \
+		         additional_flags=-shared \
+		         additional_flags=-Wl,-bexpall \
+		         additional_flags=-lpthread}] != "" } {
+    unsupported "failed to link shared library"
+    return
+}
+
+# Build main executable linked against the shared library.
+# Pass the .so directly on the link line; on AIX with GCC shared libraries
+# are named as regular file arguments rather than via -l flags.
+if { [gdb_compile "${srcdir}/${subdir}/${srcfile}" \
+		  "${binfile}" \
+		  executable \
+		  [list debug \
+		       additional_flags=-maix64 \
+		       additional_flags=${binfile_lib} \
+		       additional_flags=-lpthread]] != "" } {
+    unsupported "failed to compile test executable"
+    return
+}
+
+# Helper: assert that printing VAR_EXPR from the inferior gives EXPECTED.
+proc check_tls_var { var_expr expected test_name } {
+    gdb_test "print $var_expr" "= $expected" $test_name
+}
+
+clean_restart ${testfile}
+gdb_load_shlib ${binfile_lib}
+
+if {![runto_main]} {
+    return
+}
+
+# Set breakpoint at the labelled line in main.
+set bp_line [gdb_get_line_number "breakpoint here" \
+			"${srcdir}/${subdir}/${srcfile}"]
+gdb_breakpoint $bp_line
+gdb_continue_to_breakpoint "run to breakpoint"
+
+# local-exec testing
+# le_var1 and le_var2 are defined in the main executable.  At this point
+# they have been set to 11 and 22 respectively.
+with_test_prefix "local-exec" {
+    check_tls_var le_var1 11 "le_var1 == 11"
+    check_tls_var le_var2 22 "le_var2 == 22"
+
+    gdb_test "info address le_var1" \
+	"Symbol \"le_var1\" is a thread-local variable.*" \
+	"info address le_var1"
+}
+
+# initial-exec / global-dynamic testing
+# gd_var1 and gd_var2 are defined in the shared library and accessed
+# from the main executable.  Depending on the compiler's TLS dialect
+# the main exe will use either R_TLS_IE = initial-exec or R_TLS+R_TLSM
+# global-dynamic.  Both must produce the correct values 33 and 44.
+with_test_prefix "gd-from-main" {
+    check_tls_var gd_var1 33 "gd_var1 == 33"
+    check_tls_var gd_var2 44 "gd_var2 == 44"
+
+    gdb_test "info address gd_var1" \
+	"Symbol \"gd_var1\" is a thread-local variable.*" \
+	"info address gd_var1"
+}
+
+# local-dynamic testing
+# ld_only_var is accessed solely from within the shared library using
+# local-dynamic model R_TLS_LD + R_TLSML.  lib_set_tls_vars set it to
+# 55.  Because ld_only_var is not referenced in the main executable there
+# is no per-variable TOC slot for it in the main exe's .loader section.
+with_test_prefix "local-dynamic" {
+    check_tls_var ld_only_var 55 "ld_only_var == 55"
+
+    gdb_test "info address ld_only_var" \
+	"Symbol \"ld_only_var\" is a thread-local variable.*" \
+	"info address ld_only_var"
+}
+
+# Library-side local-dynamic - verify via library accessor
+# Cross-check by calling the library function that reads the same variable.
+with_test_prefix "lib-accessor" {
+    gdb_test "print lib_get_gd_var1()" "= 33" "lib_get_gd_var1"
+    gdb_test "print lib_get_gd_var2()" "= 44" "lib_get_gd_var2"
+    gdb_test "print lib_get_ld_only()" "= 55"  "lib_get_ld_only"
+}

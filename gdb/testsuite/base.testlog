@@ -1,0 +1,198 @@
+rootme=`pwd`; export rootme; srcdir=. ; export srcdir ; EXPECT=`if [ "${READ1}" != "" ] ; then echo ${rootme}/expect-read1; elif [ "${READMORE}" != "" ] ; then echo ${rootme}/expect-readmore; elif [ -f ${rootme}/../../expect/expect ] ; then echo ${rootme}/../../expect/expect ; else echo expect ; fi` ; export EXPECT ; EXEEXT= ; export EXEEXT ;    LIBPATH=$rootme/../../expect:$rootme/../../libstdc++:$rootme/../../tk/unix:$rootme/../../tcl/unix:$rootme/../../bfd:$rootme/../../opcodes:$LIBPATH; export LIBPATH; if [ -f ${rootme}/../../expect/expect ] ; then TCL_LIBRARY=${srcdir}/../../tcl/library ; export TCL_LIBRARY ; fi ; ` if [ -f ${srcdir}/../../dejagnu/runtest ]; then echo ${srcdir}/../../dejagnu/runtest; else if [ "powerpc64-ibm-aix7.2.0.0" = "powerpc64-ibm-aix7.2.0.0" ]; then echo runtest; else t='s,y,y,'; echo runtest | sed -e $t; fi; fi` --status --directory=gdb.base  CC_FOR_TARGET="/opt/freeware/bin/gcc" CXX_FOR_TARGET="/opt/freeware/bin/g++" CXXFLAGS_FOR_TARGET="-O0 -w -g -gdwarf -maix64" CFLAGS_FOR_TARGET="-O0 -w -g -gdwarf -maix64"  ; \
+result=$?; \
+if test -e gdb.sum; then \
+  /usr/bin/bash ./lib/dg-add-core-file-count.sh; \
+  sed -n '/=== gdb Summary ===/,$ p' gdb.sum; \
+fi; \
+exit $result
+WARNING: Couldn't find the global config file.
+Using /home/prajwal/binutils-gdb/gdb/testsuite/lib/gdb.exp as tool init file.
+NOTE: Dejagnu's default_target_compile is missing support for HIP, using local override
+Test run by root on Mon Dec 14 09:20:51 2026
+Native configuration is powerpc64-ibm-aix7.2.0.0
+
+		=== gdb tests ===
+
+Schedule of variations:
+    unix
+
+Running target unix
+Using /opt/freeware/share/dejagnu/baseboards/unix.exp as board description file for target.
+Using /opt/freeware/share/dejagnu/config/unix.exp as generic interface file for target.
+Using /home/prajwal/binutils-gdb/gdb/testsuite/config/unix.exp as tool-and-target-specific interface file.
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/a2-run.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/access-mem-running.exp ...
+FAIL: gdb.base/access-mem-running.exp: all-stop: continuing
+FAIL: gdb.base/access-mem-running.exp: all-stop: value changed
+FAIL: gdb.base/access-mem-running.exp: all-stop: breakpoint hits (timeout)
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/add-symbol-file-attach.exp ...
+FAIL: gdb.base/add-symbol-file-attach.exp: attach
+FAIL: gdb.base/add-symbol-file-attach.exp: print foo
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/address_space_qualifier.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/advance-until-multiple-locations.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/advance.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/alias.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/align-c++.exp ...
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_char_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_char_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_char_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_char_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_char_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_char_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_char_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_char_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_short_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_short_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_short_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_short_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_short_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_short_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_short_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_short_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_int_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_int_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_int_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_int_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_int_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_int_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_unsigned_int_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_int_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_long_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_long_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_long_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_long_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_long_long_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_unsigned_long_long_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_float_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_float_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_float_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_float_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_char)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_unsigned_char)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_short)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_unsigned_short)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_int)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_unsigned_int)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_unsigned_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_long_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_unsigned_long_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_float)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_double_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_double_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_double_x___int128)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_char)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_unsigned_char)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_short)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_unsigned_short)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_int)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_unsigned_int)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_unsigned_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_long_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_unsigned_long_long)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_float)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_double_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static_long_double_x_long_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_long_double_x___int128)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static___int128_x_double)
+FAIL: gdb.base/align-c++.exp: print alignof(struct align_pair_static___int128_x_long_double)
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/align-c.exp ...
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_char_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_char_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_char_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_char_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_short_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_short_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_short_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_short_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_int_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_int_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_int_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_unsigned_int_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_float_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_float_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_char)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_unsigned_char)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_short)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_unsigned_short)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_int)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_unsigned_int)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_unsigned_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_long_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_unsigned_long_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_float)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_double_x___int128)
+FAIL: gdb.base/align-c.exp: print _Alignof(long double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_char)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_unsigned_char)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_short)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_unsigned_short)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_int)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_unsigned_int)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_unsigned_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_long_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_unsigned_long_long)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_float)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x_long_double)
+FAIL: gdb.base/align-c.exp: print _Alignof(struct align_pair_long_double_x___int128)
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-0.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-1.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-2.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-3.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-4.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-5.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-6.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-architectures-7.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/all-bin.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/annota-input-while-running.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/annota1.exp ...
+FAIL: gdb.base/annota1.exp: run until main breakpoint (timeout)
+FAIL: gdb.base/annota1.exp: continue to printf (the program exited)
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/annota3.exp ...
+FAIL: gdb.base/annota3.exp: continue to printf (the program exited)
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/annotate-symlink.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/anon.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/args.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/argv0-symlink.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/arithmet.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/array-indices.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/array-repeat.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/arrayidx.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/asmlabel.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/assign.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/async-shell.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/async.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-deleted-exec.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-fail-twice.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-non-pgrp-leader.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-pie-misread.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-pie-noexec.exp ...
+FAIL: gdb.base/attach-pie-noexec.exp: info shared
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-twice.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach-wait-input.exp ...
+Running /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach.exp ...
+FAIL: gdb.base/attach.exp: do_attach_tests: attach2, with no file
+FAIL: gdb.base/attach.exp: do_attach_tests: after attach2, set should_exit
+FAIL: gdb.base/attach.exp: do_attach_tests: continue to breakpoint: postloop (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: continue until exit at after attach2, exit (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: set source path (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: cd away from process working directory (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: before attach3, flush symbols (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: before attach3, flush exec (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: attach when process' a.out not in cwd (timeout)
+FAIL: gdb.base/attach.exp: do_attach_tests: after attach3, exit (timeout)
+ERROR: tcl error sourcing /home/prajwal/binutils-gdb/gdb/testsuite/gdb.base/attach.exp.
+ERROR: tcl error code POSIX ENOSPC 
